@@ -1,52 +1,59 @@
 # Lunch Roulette
 
-A spinner wheel for settling the office lunch argument. Paste in a pile of ideas,
-hit the big red hub, and the wheel picks one. No debate.
+A spinner wheel for settling the office lunch argument. Paste in some places to eat,
+spin the wheel, and go wherever it lands.
 
-**One file, no build step, no dependencies.** Open `index.html` in a browser and it works.
+Plain HTML, CSS and JavaScript. No build step, no packages, nothing to install.
+
+## Run it locally
+
+Open `index.html` in a browser. That's it.
+
+If you'd rather serve it, any static server works:
 
 ```bash
-open index.html          # or: npx serve .
+python3 -m http.server 8000
 ```
 
-## What it does
+Then go to <http://localhost:8000>.
 
-- **Paste a list** — one idea per line, or comma separated. The wheel rebuilds as you type.
-- **Spin** — click the hub or hit <kbd>Space</kbd>. Ticking as it passes each segment, a
-  fanfare and confetti when it lands.
-- **Kitchen-ticket verdict** — the winner lands as an order slip with the time, the table
-  size, and the odds it beat ("1 in 14 · 7.1%").
-- **Knock it off the list** — strike the winner and respin for the next best thing.
-- **Copy for Slack** — one-line verdict on the clipboard, ready to paste.
-- **Who's in today** — the ten of us, tap a face to sit someone out. "Who's ordering?"
-  shuffles through the seated crew and settles on one.
-- **Recently eaten** — the last eight verdicts, so you can't claim you had Padella yesterday.
-- Light and dark themes (follows your system, or override with the Theme button), sound
-  toggle, and everything persists in `localStorage`.
+## How to use it
 
-## Design notes
+- **Options**: type or paste places into the box, one per line or comma separated. The
+  wheel updates as you type, holds up to 40 options and drops duplicates. Remove one with
+  its **×**, or use **Shuffle**, **Load the classics** and **Clear**.
+- **Spin**: click the hub or press <kbd>Space</kbd>. The winner shows on a ticket with the
+  time, the table size and the odds.
+- **Knock it off the list**: remove the winner and spin again.
+- **Copy for Slack**: copies a one-line verdict to the clipboard.
+- **Who's in today**: tap a face to sit someone out. **Who's ordering?** picks one of the
+  people who are in.
+- **Recently eaten**: the last eight results.
+- <kbd>R</kbd> reloads the default list. **Sound** and **Theme** toggle in the top corner.
 
-- **Palette** is named after the food, not the hex: tomato, paprika, saffron, olive,
-  avocado, mint, blueberry, indigo, aubergine, plum — on plum-biased neutrals so the greys
-  read as chosen rather than inherited. Label text flips between ink and white per segment
-  based on measured luminance, so every option stays readable.
-- **Type**: Bricolage Grotesque for display, Hanken Grotesk for body, Martian Mono for the
-  ticket meta and labels.
-- **The wheel** is drawn on canvas each frame, with 28 rim bulbs that chase while it spins
-  and shimmer while it's idle. Landing position is chosen up front with
-  `crypto.getRandomValues`, then the animation is solved backwards to land there — so the
-  spin is honest, not theatre with a rigged stop.
-- Respects `prefers-reduced-motion` (short spin, no confetti), keyboard operable
-  throughout, and the wheel exposes its full option list to screen readers.
+Your options, history, crew and settings are saved in the browser's `localStorage`, so
+they survive a reload but stay on that one browser.
 
-## Sound
+## Make it yours
 
-Every sound is synthesised in the browser with Web Audio — the segment ticks, the landing
-fanfare, the little blips on the controls. No audio files.
+Everything lives in three files:
 
-## The crew
+| File         | What's in it                                          |
+| ------------ | ----------------------------------------------------- |
+| `index.html` | Page markup                                           |
+| `styles.css` | Styles, including light and dark themes               |
+| `app.js`     | The wheel, sound, confetti and all the state handling |
 
-Names, nicknames and roles are pulled from our Slack directory. Profile photos are not:
-`avatars.slack-edge.com` is blocked by the egress policy, so avatars are generated from
-each name — a deterministic two-tone gradient plus initials. Drop real images into the
-`CREW` array in `index.html` if you'd rather have faces.
+To change the defaults, edit `DEFAULTS` (the classic lunch spots) and `CREW` (the team)
+near the top of `app.js`.
+
+## How it works
+
+- The wheel is drawn on a `<canvas>`. The winner is picked up front with
+  `crypto.getRandomValues`, then the spin animation is worked out backwards to land on
+  it, so the result is random rather than wherever the animation happens to stop.
+- Sounds are generated with the Web Audio API, so there are no audio files.
+- Fonts come from Google Fonts (Bricolage Grotesque, Hanken Grotesk and Martian Mono).
+  Offline, it falls back to system fonts.
+- It follows your system's light or dark setting until you press **Theme**, and it
+  shortens the spin and skips the confetti if you've asked your OS for reduced motion.
