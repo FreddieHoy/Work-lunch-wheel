@@ -1,20 +1,23 @@
 (() => {
   "use strict";
 
-  /* ---------- palette: named after the food, not the hex ---------- */
-  const PALETTE = [
-    { n: "tomato", c: "#E03E2F" },
-    { n: "paprika", c: "#F07316" },
-    { n: "saffron", c: "#EAA300" },
-    { n: "olive", c: "#7C9A1F" },
-    { n: "avocado", c: "#3E8E5A" },
-    { n: "mint", c: "#1F9E8B" },
-    { n: "blueberry", c: "#2A75C4" },
-    { n: "indigo", c: "#4A52C8" },
-    { n: "aubergine", c: "#7B3FA0" },
-    { n: "plum", c: "#C0357E" },
-  ];
-  const segColor = (i) => PALETTE[i % PALETTE.length].c;
+  const PALETTE = Object.values({
+    tomato: "#E03E2F",
+    paprika: "#F07316",
+    saffron: "#EAA300",
+    olive: "#7C9A1F",
+    avocado: "#3E8E5A",
+    mint: "#1F9E8B",
+    blueberry: "#2A75C4",
+    indigo: "#4A52C8",
+    aubergine: "#7B3FA0",
+    plum: "#C0357E",
+  });
+  const segColor = (i, n) => {
+    // the last slice borders the first, so a wrapped palette must not repeat its colour
+    const clash = n > 1 && i === n - 1 && i % PALETTE.length === 0;
+    return PALETTE[clash ? PALETTE.length / 2 : i % PALETTE.length];
+  };
   const onColor = (hex) => {
     const r = parseInt(hex.slice(1, 3), 16) / 255,
       g = parseInt(hex.slice(3, 5), 16) / 255,
@@ -79,6 +82,7 @@
   let spinning = false,
     winner = null,
     lastPicker = null;
+  const seated = () => CREW.filter((m) => !out.has(m.name)).length;
 
   const $ = (s) => document.querySelector(s);
   const el = {
@@ -99,6 +103,7 @@
     tname: $("#tname"),
     tactions: $("#tactions"),
     sub: $("#stagesub"),
+    pickperson: $("#pickperson"),
   };
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -107,11 +112,15 @@
   const audio = () => {
     if (!actx) {
       try {
-        actx = new (window.AudioContext || window.webkitAudioContext)();
+        actx = new AudioContext();
       } catch (e) {}
     }
     return actx;
   };
+  function wakeAudio() {
+    const a = soundOn && audio();
+    if (a && a.state === "suspended") a.resume();
+  }
   function blip(freq, dur, type, vol) {
     if (!soundOn) return;
     const a = audio();
@@ -135,17 +144,18 @@
 
   /* ---------- wheel ---------- */
   const ctx = el.canvas.getContext("2d");
+  const cctx = el.conf.getContext("2d");
   let rot = -Math.PI / 12,
     size = 520,
     bulbPhase = 0;
 
   function resize() {
-    const r = el.canvas.getBoundingClientRect();
-    size = Math.max(240, r.width);
+    size = Math.max(240, el.canvas.getBoundingClientRect().width);
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-    el.canvas.width = el.conf.width = Math.round(size * dpr);
-    el.canvas.height = Math.round(size * dpr);
-    el.conf.height = Math.round(el.conf.getBoundingClientRect().height * dpr);
+    el.canvas.width = el.canvas.height = Math.round(size * dpr);
+    const conf = el.conf.getBoundingClientRect();
+    el.conf.width = Math.round(conf.width * dpr);
+    el.conf.height = Math.round(conf.height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     cctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     draw();
@@ -209,7 +219,7 @@
     for (let i = 0; i < n; i++) {
       const a0 = -Math.PI / 2 + i * seg + rot,
         a1 = a0 + seg;
-      const fill = n === 1 ? segColor(0) : segColor(i);
+      const fill = segColor(i, n);
       ctx.beginPath();
       ctx.moveTo(c, c);
       ctx.arc(c, c, R, a0, a1);
@@ -226,7 +236,7 @@
       const mid = a0 + seg / 2,
         flip = Math.cos(mid) < 0;
       const maxW = R * 0.6;
-      let fs = Math.max(9, Math.min(w * 0.042, seg * R * 0.55));
+      const fs = Math.max(9, Math.min(w * 0.042, seg * R * 0.55));
       ctx.save();
       ctx.translate(c, c);
       ctx.rotate(flip ? mid + Math.PI : mid);
@@ -257,14 +267,32 @@
       ? Math.floor(norm(-rot) / ((Math.PI * 2) / ideas.length)) % ideas.length
       : -1;
 
+  function setSpinning(on) {
+    spinning = on;
+    el.hub.classList.toggle("spinning", on);
+    el.hub.textContent = on ? "…" : "Spin";
+    el.input.readOnly = on;
+    renderSub();
+  }
+
+  function renderSub() {
+    const n = ideas.length;
+    el.sub.textContent = spinning
+      ? "Consulting the wheel…"
+      : n === 0
+      ? "Paste some ideas in the panel to load the wheel."
+      : n === 1
+      ? "Add at least one more option — a wheel of one is just a decision."
+      : winner
+      ? "The wheel has spoken. Grab your coat."
+      : "Spin the wheel. The wheel decides. No debate.";
+  }
+
   function spin() {
     if (spinning || ideas.length < 2) return;
-    spinning = true;
-    el.hub.classList.add("spinning");
-    el.hub.textContent = "…";
     el.ticket.classList.remove("reveal");
-    el.sub.textContent = "Consulting the wheel…";
-    audio() && actx.resume && actx.resume();
+    setSpinning(true);
+    wakeAudio();
 
     const n = ideas.length,
       seg = (Math.PI * 2) / n;
@@ -291,40 +319,42 @@
       }
       draw();
       if (p < 1) requestAnimationFrame(frame);
-      else land(ideas[indexAtPointer()], n);
+      else land();
     })(t0);
   }
 
-  function land(name, pool) {
-    spinning = false;
-    el.hub.classList.remove("spinning");
-    el.hub.textContent = "Spin";
-    winner = name;
+  function setMeta(...labels) {
+    el.tmeta.replaceChildren(
+      ...labels.map((label) => {
+        const span = document.createElement("span");
+        span.textContent = label;
+        return span;
+      })
+    );
+  }
+
+  function land() {
+    const n = ideas.length;
+    winner = ideas[indexAtPointer()];
+    setSpinning(false);
     const now = new Date();
     const hh =
       String(now.getHours()).padStart(2, "0") +
       ":" +
       String(now.getMinutes()).padStart(2, "0");
-    const seated = CREW.filter((m) => !out.has(m.name)).length;
 
     el.ticket.classList.remove("empty");
     el.ticket.classList.add("reveal");
-    el.tmeta.innerHTML = "";
-    [
+    setMeta(
       `Order ${hh}`,
-      `Table for ${seated}`,
-      `1 in ${pool}`,
-      `${(100 / pool).toFixed(1)}% odds`,
-    ].forEach((s) => {
-      const x = document.createElement("span");
-      x.textContent = s;
-      el.tmeta.appendChild(x);
-    });
-    el.tname.textContent = name;
+      `Table for ${seated()}`,
+      `1 in ${n}`,
+      `${(100 / n).toFixed(1)}% odds`
+    );
+    el.tname.textContent = winner;
     el.tactions.hidden = false;
-    el.sub.textContent = "The wheel has spoken. Grab your coat.";
 
-    history.unshift({ name, at: hh, who: lastPicker });
+    history.unshift({ name: winner, at: hh, who: lastPicker });
     history = history.slice(0, 8);
     store.set("history", history);
     renderLog();
@@ -333,13 +363,10 @@
   }
 
   /* ---------- confetti ---------- */
-  const cctx = el.conf.getContext("2d");
-  let parts = [],
-    raf = null;
+  let raf = null;
   function confetti() {
-    const w = el.conf.getBoundingClientRect().width,
-      h = el.conf.getBoundingClientRect().height;
-    parts = Array.from({ length: 150 }, () => ({
+    const { width: w, height: h } = el.conf.getBoundingClientRect();
+    const parts = Array.from({ length: 150 }, () => ({
       x: w / 2 + (Math.random() - 0.5) * w * 0.3,
       y: h * 0.46,
       vx: (Math.random() - 0.5) * 13,
@@ -348,14 +375,15 @@
       h: 7 + Math.random() * 11,
       a: Math.random() * Math.PI,
       va: (Math.random() - 0.5) * 0.4,
-      c: PALETTE[Math.floor(Math.random() * PALETTE.length)].c,
-      life: 1,
+      c: PALETTE[Math.floor(Math.random() * PALETTE.length)],
     }));
     cancelAnimationFrame(raf);
     const t0 = performance.now();
+    let prev = t0;
     (function loop(now) {
-      const dt = Math.min(32, now - (loop.prev || now));
-      loop.prev = now;
+      const dt = Math.min(32, now - prev);
+      prev = now;
+      const life = Math.max(0, 1 - (now - t0) / 2700);
       cctx.clearRect(0, 0, w, h);
       parts.forEach((p) => {
         p.vy += 0.42 * (dt / 16);
@@ -363,11 +391,10 @@
         p.x += p.vx * (dt / 16);
         p.y += p.vy * (dt / 16);
         p.a += p.va;
-        p.life = Math.max(0, 1 - (now - t0) / 2700);
         cctx.save();
         cctx.translate(p.x, p.y);
         cctx.rotate(p.a);
-        cctx.globalAlpha = p.life;
+        cctx.globalAlpha = life;
         cctx.fillStyle = p.c;
         cctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
         cctx.restore();
@@ -393,6 +420,7 @@
       .slice(0, 40);
   }
   function setIdeas(next, syncInput) {
+    if (spinning) return;
     ideas = next;
     store.set("ideas", ideas);
     if (syncInput) el.input.value = ideas.join("\n");
@@ -405,10 +433,7 @@
         ? "Lunch wheel with " + ideas.length + " options: " + ideas.join(", ")
         : "Empty lunch wheel"
     );
-    if (ideas.length < 2)
-      el.sub.textContent = ideas.length
-        ? "Add at least one more option — a wheel of one is just a decision."
-        : "Paste some ideas in the panel to load the wheel.";
+    renderSub();
     renderChips();
     draw();
   }
@@ -417,12 +442,12 @@
     ideas.forEach((name, i) => {
       const chip = document.createElement("div");
       chip.className = "chip";
-      chip.style.setProperty("--chip", segColor(i));
+      chip.style.setProperty("--chip", segColor(i, ideas.length));
       const s = document.createElement("span");
       s.textContent = name;
       const b = document.createElement("button");
       b.type = "button";
-      b.innerHTML = "&times;";
+      b.textContent = "×";
       b.setAttribute("aria-label", "Remove " + name);
       b.onclick = () => {
         setIdeas(
@@ -478,8 +503,12 @@
       };
       el.crew.appendChild(b);
     });
-    const seated = CREW.length - out.size;
-    el.crewcount.textContent = "Table for " + seated;
+    el.crewcount.textContent = "Table for " + seated();
+  }
+  function highlight(member) {
+    [...el.crew.children].forEach((node, i) =>
+      node.classList.toggle("picked", CREW[i] === member)
+    );
   }
   function pickPerson() {
     const pool = CREW.filter((m) => !out.has(m.name));
@@ -487,25 +516,26 @@
       el.pickout.textContent = "Nobody's in. Sad lunch.";
       return;
     }
-    audio() && actx.resume && actx.resume();
-    const nodes = [...el.crew.children];
-    let i = 0,
-      steps = reduced ? 1 : 16 + Math.floor(Math.random() * 10);
+    wakeAudio();
+    el.pickperson.disabled = true;
+    const steps = reduced ? 1 : 16 + Math.floor(Math.random() * 10);
     const chosen =
       pool[crypto.getRandomValues(new Uint32Array(1))[0] % pool.length];
+    let i = 0;
     (function cycle() {
-      nodes.forEach((n) => n.classList.remove("picked"));
-      const m = pool[i % pool.length];
-      nodes[CREW.indexOf(m)].classList.add("picked");
+      highlight(pool[i % pool.length]);
       tick();
-      if (++i < steps) setTimeout(cycle, 70 + i * 9);
-      else {
-        nodes.forEach((n) => n.classList.remove("picked"));
-        nodes[CREW.indexOf(chosen)].classList.add("picked");
-        lastPicker = chosen.short;
-        el.pickout.innerHTML = `<b>${chosen.short}</b> is ordering.`;
-        blip(700, 0.3, "triangle", 0.07);
+      if (++i < steps) {
+        setTimeout(cycle, 70 + i * 9);
+        return;
       }
+      highlight(chosen);
+      lastPicker = chosen.short;
+      const name = document.createElement("b");
+      name.textContent = chosen.short;
+      el.pickout.replaceChildren(name, " is ordering.");
+      el.pickperson.disabled = false;
+      blip(700, 0.3, "triangle", 0.07);
     })();
   }
 
@@ -536,32 +566,33 @@
   el.hub.onclick = spin;
   $("#again").onclick = spin;
   $("#knock").onclick = () => {
-    if (!winner) return;
+    if (!winner || spinning) return;
+    const struck = winner;
+    winner = null;
     setIdeas(
-      ideas.filter((i) => i !== winner),
+      ideas.filter((i) => i !== struck),
       true
     );
     el.ticket.classList.add("empty");
     el.tactions.hidden = true;
-    el.tmeta.innerHTML = "<span>Struck off the list</span>";
-    el.tname.textContent = `"${winner}" is out. Spin for the next best thing.`;
-    winner = null;
+    setMeta("Struck off the list");
+    el.tname.textContent = `"${struck}" is out. Spin for the next best thing.`;
     blip(240, 0.16, "sawtooth", 0.05);
   };
   $("#copy").onclick = async (e) => {
     if (!winner) return;
-    const seated = CREW.length - out.size;
-    const msg = `Lunch is decided: ${winner} \u{1F3A1} (table for ${seated}${
+    const btn = e.currentTarget;
+    const msg = `Lunch is decided: ${winner} \u{1F3A1} (table for ${seated()}${
       lastPicker ? `, ${lastPicker} is ordering` : ""
     })`;
     try {
       await navigator.clipboard.writeText(msg);
-      e.target.textContent = "Copied";
+      btn.textContent = "Copied";
     } catch (err) {
-      e.target.textContent = "Copy blocked";
+      btn.textContent = "Copy blocked";
     }
     setTimeout(() => {
-      e.target.textContent = "Copy for Slack";
+      btn.textContent = "Copy for Slack";
     }, 1600);
   };
   let deb;
@@ -578,15 +609,16 @@
     setIdeas(a, true);
     blip(600, 0.1, "sine", 0.05);
   };
-  $("#reset").onclick = () => {
+  const loadClassics = () => {
     setIdeas(DEFAULTS.slice(), true);
     blip(660, 0.12, "triangle", 0.06);
   };
+  $("#reset").onclick = loadClassics;
   $("#clear").onclick = () => {
     setIdeas([], true);
     el.input.focus();
   };
-  $("#pickperson").onclick = pickPerson;
+  el.pickperson.onclick = pickPerson;
 
   const sBtn = $("#sound");
   sBtn.setAttribute("aria-pressed", String(soundOn));
@@ -600,14 +632,10 @@
   const tBtn = $("#theme");
   tBtn.onclick = () => {
     const cur = document.documentElement.getAttribute("data-theme");
-    const sysDark = matchMedia("(prefers-color-scheme: dark)").matches;
-    const next = cur
+    const isDark = cur
       ? cur === "dark"
-        ? "light"
-        : "dark"
-      : sysDark
-      ? "light"
-      : "dark";
+      : matchMedia("(prefers-color-scheme: dark)").matches;
+    const next = isDark ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", next);
     store.set("theme", next);
     draw();
@@ -617,19 +645,19 @@
     document.documentElement.setAttribute("data-theme", savedTheme);
 
   addEventListener("keydown", (e) => {
-    const typing = /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName);
-    if (typing) return;
-    if (e.code === "Space") {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.target.closest("input, textarea, select")) return;
+    // Space on a focused button should press that button, not spin
+    if (e.code === "Space" && !e.target.closest("button")) {
       e.preventDefault();
       spin();
     }
-    if (e.key === "r" || e.key === "R") {
-      setIdeas(DEFAULTS.slice(), true);
-    }
+    if (e.key === "r" || e.key === "R") loadClassics();
   });
+  let resizeTimer;
   addEventListener("resize", () => {
-    clearTimeout(el._rz);
-    el._rz = setTimeout(resize, 120);
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(resize, 120);
   });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
 
@@ -642,10 +670,9 @@
       }
     }, 420);
 
-  el.input.value = ideas.join("\n");
   renderCrew();
   renderLog();
-  setIdeas(ideas, false);
+  setIdeas(ideas, true);
   requestAnimationFrame(resize);
-  document.fonts && document.fonts.ready.then(draw);
+  document.fonts.ready.then(draw);
 })();
